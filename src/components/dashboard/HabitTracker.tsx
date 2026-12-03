@@ -29,23 +29,29 @@ export default function HabitTracker() {
   const [newHabitTime, setNewHabitTime] = useState("");
   const [newHabitCategory, setNewHabitCategory] = useState("Personal");
 
-  const [hasError, setHasError] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   // Fetch habits list from MongoDB
   const fetchHabitsList = useCallback(async () => {
     setIsLoading(true);
-    setHasError(false);
+    setLoadError("");
     try {
       const res = await fetch("/api/habits");
       if (res.ok) {
         const data = await res.json();
         setHabits(data);
       } else {
-        setHasError(true);
+        if (res.status === 503) {
+          setLoadError("Storage is temporarily unavailable. Try again in a moment.");
+        } else if (res.status === 401) {
+          setLoadError("Your session has expired. Sign in again to continue.");
+        } else {
+          setLoadError("Could not load your habits. Please try again.");
+        }
       }
     } catch (e) {
       console.error("Failed to load habits:", e);
-      setHasError(true);
+      setLoadError("Check your connection and try again.");
     } finally {
       setIsLoading(false);
     }
@@ -228,6 +234,10 @@ export default function HabitTracker() {
     setDraggedIndex(null);
   };
 
+  const completionRate = habits.length > 0
+    ? Math.round((habits.filter((h) => h.completedToday).length / habits.length) * 100)
+    : 0;
+
   return (
     <div className="bg-card border border-border p-6 rounded flex flex-col justify-between w-full h-full relative group">
       <div>
@@ -247,14 +257,14 @@ export default function HabitTracker() {
               <>
                 <button
                   onClick={startEditing}
-                  disabled={isLoading}
+                  disabled={isLoading || Boolean(loadError)}
                   className="px-2.5 py-1 border border-white/10 hover:border-white/20 text-white/60 hover:text-white font-orbitron text-[9px] tracking-wider uppercase transition-all duration-300 rounded cursor-pointer active:scale-95 disabled:opacity-40"
                 >
                   Edit Routine
                 </button>
                 <button
                   onClick={() => setShowAddModal(true)}
-                  disabled={isLoading}
+                  disabled={isLoading || Boolean(loadError)}
                   className="px-2.5 py-1 border border-white/10 hover:border-white/20 text-white/60 hover:text-white font-orbitron text-[9px] tracking-wider uppercase transition-all duration-300 rounded cursor-pointer active:scale-95 disabled:opacity-40"
                 >
                   + Add Routine
@@ -280,13 +290,13 @@ export default function HabitTracker() {
         </div>
 
         {/* Habits Render List */}
-        {hasError ? (
+        {loadError ? (
           <div className="flex flex-col items-center justify-center py-8 px-4 border border-dashed border-white/5 rounded bg-black/20 text-center">
-            <span className="font-orbitron uppercase text-[9px] tracking-[0.2em] text-white/40 mb-2">
+            <span className="font-orbitron uppercase text-[9px] tracking-[0.2em] text-white/75 mb-2">
               Unavailable
             </span>
-            <p className="font-inter text-[10px] text-white/20 leading-relaxed mb-4 max-w-[200px]">
-              Unable to load habits.
+            <p role="status" className="font-inter text-xs text-white/65 leading-relaxed mb-4 max-w-[260px]">
+              {loadError}
             </p>
             <button
               onClick={fetchHabitsList}
@@ -421,10 +431,7 @@ export default function HabitTracker() {
       <div className="mt-6 pt-4 border-t border-white/5 flex justify-between items-center text-[10px] text-white/30 font-mono tracking-wider uppercase">
         <span>Completion Rate</span>
         <span className="text-white">
-          {habits.length > 0
-            ? Math.round((habits.filter((h) => h.completedToday).length / habits.length) * 100)
-            : 0}
-          %
+          {loadError || (isLoading && habits.length === 0) ? "\u2014" : completionRate + "%"}
         </span>
       </div>
 

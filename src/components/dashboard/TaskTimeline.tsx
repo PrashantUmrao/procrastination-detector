@@ -20,23 +20,29 @@ export default function TaskTimeline() {
   const [editTitle, setEditTitle] = useState("");
   const [editCategory, setEditCategory] = useState<"DUEL" | "SYSTEM" | "REFLECT" | "BATTLE">("BATTLE");
 
-  const [hasError, setHasError] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   // Fetch all tasks from MongoDB
   const fetchTasksList = useCallback(async () => {
     setIsLoading(true);
-    setHasError(false);
+    setLoadError("");
     try {
       const res = await fetch("/api/tasks");
       if (res.ok) {
         const data = await res.json();
         setTasks(data);
       } else {
-        setHasError(true);
+        if (res.status === 503) {
+          setLoadError("Storage is temporarily unavailable. Try again in a moment.");
+        } else if (res.status === 401) {
+          setLoadError("Your session has expired. Sign in again to continue.");
+        } else {
+          setLoadError("Could not load your tasks. Please try again.");
+        }
       }
     } catch (e) {
       console.error("Failed to load tasks:", e);
-      setHasError(true);
+      setLoadError("Check your connection and try again.");
     } finally {
       setIsLoading(false);
     }
@@ -168,6 +174,10 @@ export default function TaskTimeline() {
     }
   };
 
+  const completionRate = tasks.length > 0
+    ? Math.round((tasks.filter((t) => t.completed).length / tasks.length) * 100)
+    : 0;
+
   return (
     <div className="bg-card border border-border p-6 rounded flex flex-col justify-between w-full h-full relative group select-none">
       <div>
@@ -191,7 +201,7 @@ export default function TaskTimeline() {
           />
           <button
             type="submit"
-            disabled={isLoading}
+            disabled={isLoading || Boolean(loadError)}
             className="px-3 bg-white text-black hover:bg-neutral-200 transition-all flex items-center justify-center rounded cursor-pointer disabled:opacity-40"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -199,13 +209,13 @@ export default function TaskTimeline() {
         </form>
 
         {/* Task List in vertical timeline */}
-        {hasError ? (
+        {loadError ? (
           <div className="flex flex-col items-center justify-center py-8 px-4 border border-dashed border-white/5 rounded bg-black/20 text-center">
-            <span className="font-orbitron uppercase text-[9px] tracking-[0.2em] text-white/40 mb-2">
+            <span className="font-orbitron uppercase text-[9px] tracking-[0.2em] text-white/75 mb-2">
               Unavailable
             </span>
-            <p className="font-inter text-[10px] text-white/20 leading-relaxed mb-4 max-w-[200px]">
-              Unable to load tasks.
+            <p role="status" className="font-inter text-xs text-white/65 leading-relaxed mb-4 max-w-[260px]">
+              {loadError}
             </p>
             <button
               onClick={fetchTasksList}
@@ -340,10 +350,7 @@ export default function TaskTimeline() {
       <div className="mt-8 pt-4 border-t border-white/5 flex justify-between items-center text-[10px] text-white/30 font-mono tracking-wider uppercase">
         <span>Completion Ratio</span>
         <span className="text-white">
-          {tasks.length > 0
-            ? Math.round((tasks.filter((t) => t.completed).length / tasks.length) * 100)
-            : 0}
-          %
+          {loadError || (isLoading && tasks.length === 0) ? "\u2014" : completionRate + "%"}
         </span>
       </div>
     </div>

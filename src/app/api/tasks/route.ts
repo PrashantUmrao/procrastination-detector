@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { dbConnect } from "@/lib/mongodb";
+import { DatabaseConnectionError, dbConnect } from "@/lib/mongodb";
 import Task from "@/models/Task";
 import { getAuthUser, isDynamicError } from "@/lib/auth";
 import { revalidateTag } from "next/cache";
@@ -57,6 +57,9 @@ export async function GET() {
   } catch (error) {
     if (isDynamicError(error)) {
       throw error;
+    }
+    if (error instanceof DatabaseConnectionError) {
+      return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
     }
     console.error("Failed to fetch tasks:", error);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });

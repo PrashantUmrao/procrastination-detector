@@ -1,18 +1,6 @@
-import dns from "dns";
 import mongoose from "mongoose";
 
-if (typeof dns.setServers === "function") {
-  try {
-    dns.setServers(["8.8.8.8", "1.1.1.1"]);
-    console.log("[mongodb] DNS resolvers programmatically set to public servers: [8.8.8.8, 1.1.1.1]");
-  } catch (err) {
-    console.warn("[mongodb] Failed to override DNS resolvers:", err);
-  }
-}
-
-if (typeof dns.setDefaultResultOrder === "function") {
-  dns.setDefaultResultOrder("ipv4first");
-}
+export class DatabaseConnectionError extends Error {}
 
 const MONGODB_URI = process.env.MONGODB_URI;
 
@@ -56,7 +44,7 @@ export async function dbConnect() {
   } catch (e) {
     console.error("[dbConnect] Failed to connect to MongoDB Atlas cluster. Error details:", e);
     cached.promise = null;
-    throw e;
+    throw new DatabaseConnectionError("Could not connect to MongoDB", { cause: e });
   }
 
   return cached.conn;
