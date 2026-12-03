@@ -12,7 +12,7 @@
   "icons": [
     {
       "src": "/favicon.ico",
-      "sizes": "any",
+      "sizes": "32x32",
       "type": "image/x-icon"
     },
     {
@@ -48,7 +48,7 @@
   "screenshots": [
     {
       "src": "/screenshot.png",
-      "sizes": "1280x720",
+      "sizes": "1024x519",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Procrastination Detector Dashboard"

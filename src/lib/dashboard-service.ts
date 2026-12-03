@@ -21,7 +21,7 @@ export interface DashboardData {
     averageInterruptions: number;
     lockCompletionRate: number;
   };
-  procrastinationScore: number;
+  procrastinationScore: number | null;
   weeklyAnalytics: {
     totalFocusTime: number;
     completedFocusSessions: number;
@@ -46,7 +46,7 @@ export interface DashboardData {
   focusScore: number;
   todaysFocus: number;
   aiInsights: {
-    antiProcrastinationScore: number;
+    antiProcrastinationScore: number | null;
     mostProductiveDay: string;
     mostInterruptedDay: string;
     averageInterruptionTime: number;
@@ -59,8 +59,8 @@ export interface DashboardData {
   productivityTrends: Array<{
     date: string;
     focusMinutes: number;
-    averageFocusScore: number;
-    antiProcrastinationScore: number;
+    averageFocusScore: number | null;
+    antiProcrastinationScore: number | null;
   }>;
 }
 

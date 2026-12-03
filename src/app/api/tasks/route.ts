@@ -1,35 +1,10 @@
+import { taskFields, orderList } from "@/lib/routine-input";
+import { apiFailure } from "@/lib/api-failure";
 import { NextResponse } from "next/server";
-import { DatabaseConnectionError, dbConnect } from "@/lib/mongodb";
+import { dbConnect } from "@/lib/mongodb";
 import Task from "@/models/Task";
-import { getAuthUser, isDynamicError } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
 import { revalidateTag } from "next/cache";
-
-const DEFAULT_TASKS_TEMPLATE = [
-  {
-    title: "Synthesize Web Audio oscillators for the sword descent",
-    category: "DUEL",
-    completed: true,
-    displayOrder: 0,
-  },
-  {
-    title: "Overhaul app layout to support dark luxury style values",
-    category: "SYSTEM",
-    completed: true,
-    displayOrder: 1,
-  },
-  {
-    title: "Review daily work timeline items and prune avoidances",
-    category: "REFLECT",
-    completed: false,
-    displayOrder: 2,
-  },
-  {
-    title: "Integrate the Recharts components inside workspace",
-    category: "BATTLE",
-    completed: false,
-    displayOrder: 3,
-  },
-];
 
 // GET: Fetch all tasks for the authenticated user
 export async function GET() {
@@ -41,28 +16,11 @@ export async function GET() {
 
     await dbConnect();
 
-    let tasks = await Task.find({ userId: user.clerkId }).sort({ displayOrder: 1 });
-
-    // Automatically seed default tasks if timeline is empty
-    if (tasks.length === 0) {
-      const recordsToInsert = DEFAULT_TASKS_TEMPLATE.map((t) => ({
-        ...t,
-        userId: user.clerkId,
-      }));
-      await Task.insertMany(recordsToInsert);
-      tasks = await Task.find({ userId: user.clerkId }).sort({ displayOrder: 1 });
-    }
+    const tasks = await Task.find({ userId: user.clerkId }).sort({ displayOrder: 1, _id: 1 });
 
     return NextResponse.json(tasks);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    if (error instanceof DatabaseConnectionError) {
-      return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
-    }
-    console.error("Failed to fetch tasks:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to fetch tasks", error);
   }
 }
 
@@ -74,12 +32,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
-    const { title, category } = body;
-
-    if (!title) {
-      return NextResponse.json({ error: "Title is required" }, { status: 400 });
-    }
+    const { title, category } = taskFields.parse(await req.json());
 
     await dbConnect();
 
@@ -98,11 +51,7 @@ export async function POST(req: Request) {
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
     return NextResponse.json(newTask);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to create task:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to create task", error);
   }
 }
 
@@ -115,32 +64,27 @@ export async function PUT(req: Request) {
     }
 
     const body = await req.json();
-    const { tasks } = body;
-
-    if (!Array.isArray(tasks)) {
-      return NextResponse.json({ error: "Invalid tasks list" }, { status: 400 });
-    }
-
-    await dbConnect();
-
-    // Update each task in the batch (matching ID and user)
-    const updatePromises = tasks.map((t: { _id?: string; id?: string; displayOrder: number }) =>
-      Task.updateOne(
-        { _id: t._id || t.id, userId: user.clerkId },
-        { $set: { displayOrder: t.displayOrder } }
-      )
-    );
-
-    await Promise.all(updatePromises);
-
-    const updatedList = await Task.find({ userId: user.clerkId }).sort({ displayOrder: 1 });
+    const rows = orderList.parse(body?.tasks);
+    const db = await dbConnect();
+    const matched = await db.connection.transaction(async session => {
+      if (!rows.length) return true;
+      const result = await Task.bulkWrite(rows.map(row => ({
+        updateOne: {
+          filter: { _id: row.id, userId: user.clerkId },
+          update: { $set: { displayOrder: row.displayOrder } },
+        },
+      })), { session });
+      if (result.matchedCount !== rows.length) {
+        await session.abortTransaction();
+        return false;
+      }
+      return true;
+    });
+    if (!matched) return NextResponse.json({ error: "List changed. Reload before reordering." }, { status: 409 });
+    const updatedList = await Task.find({ userId: user.clerkId }).sort({ displayOrder: 1, _id: 1 });
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
     return NextResponse.json(updatedList);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to batch update tasks:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to batch update tasks", error);
   }
 }

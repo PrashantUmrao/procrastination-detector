@@ -13,7 +13,7 @@ import Task from "@/models/Task";
 
 export const fetchRawFocusSessions = cache(async function fetchRawFocusSessions(userId: string) {
   await dbConnect();
-  return FocusSession.find({ userId }).sort({ startedAt: -1 }).lean();
+  return FocusSession.find({ userId }).select("startedAt type completed duration distractions focusScore -_id").lean();
 });
 
 export const fetchRawAntiProcrastinationSessions = cache(async function fetchRawAntiProcrastinationSessions(userId: string) {
@@ -29,47 +29,23 @@ export const fetchRawAntiProcrastinationSessions = cache(async function fetchRaw
 
 export const fetchRawLockInSessions = cache(async function fetchRawLockInSessions(userId: string) {
   await dbConnect();
-  return LockInSession.find({ userId }).sort({ startedAt: -1 }).lean();
+  return LockInSession.find({ userId }).select("startedAt completed lockDuration distractionCount -_id").lean();
 });
 
 export const fetchRawHabits = cache(async function fetchRawHabits(userId: string) {
   await dbConnect();
-  let habits = await Habit.find({ userId }).sort({ displayOrder: 1 }).lean();
-  if (habits.length === 0) {
-    const DEFAULT_HABITS_TEMPLATE = [
-      { title: "Wake Before 6:00 AM", time: "6:00 AM", category: "Morning", displayOrder: 0, isDefault: true, completedToday: false, streak: 0, maxStreak: 0 },
-      { title: "Plan Your Day Before Starting", time: "", category: "Work", displayOrder: 1, isDefault: true, completedToday: false, streak: 0, maxStreak: 0 },
-      { title: "Complete Three Focus Duels", time: "", category: "Work", displayOrder: 2, isDefault: true, completedToday: false, streak: 0, maxStreak: 0 },
-      { title: "Review Today's Progress", time: "8:30 PM", category: "Personal", displayOrder: 3, isDefault: true, completedToday: false, streak: 0, maxStreak: 0 },
-    ];
-    const recordsToInsert = DEFAULT_HABITS_TEMPLATE.map((h) => ({ ...h, userId }));
-    await Habit.insertMany(recordsToInsert);
-    habits = await Habit.find({ userId }).sort({ displayOrder: 1 }).lean();
-  }
-  return habits;
+  return Habit.find({ userId }).select("completedToday streak -_id").lean();
 });
 
 export const fetchRawTasks = cache(async function fetchRawTasks(userId: string) {
   await dbConnect();
-  let tasks = await Task.find({ userId }).sort({ displayOrder: 1 }).lean();
-  if (tasks.length === 0) {
-    const DEFAULT_TASKS_TEMPLATE = [
-      { title: "Synthesize Web Audio oscillators for the sword descent", category: "DUEL", completed: true, displayOrder: 0 },
-      { title: "Overhaul app layout to support dark luxury style values", category: "SYSTEM", completed: true, displayOrder: 1 },
-      { title: "Review daily work timeline items and prune avoidances", category: "REFLECT", completed: false, displayOrder: 2 },
-      { title: "Integrate the Recharts components inside workspace", category: "BATTLE", completed: false, displayOrder: 3 },
-    ];
-    const recordsToInsert = DEFAULT_TASKS_TEMPLATE.map((t) => ({ ...t, userId }));
-    await Task.insertMany(recordsToInsert);
-    tasks = await Task.find({ userId }).sort({ displayOrder: 1 }).lean();
-  }
-  return tasks;
+  return Task.find({ userId }).select("completed -_id").lean();
 });
 
 // ==========================================
 // 1. Procrastination Score
 // ==========================================
-export const getProcrastinationScore = cache(async function getProcrastinationScore(userId: string): Promise<number> {
+export const getProcrastinationScore = cache(async function getProcrastinationScore(userId: string): Promise<number | null> {
   "use cache";
   cacheLife({ revalidate: 600 });
   cacheTag(`analytics-${userId}`);
@@ -79,23 +55,11 @@ export const getProcrastinationScore = cache(async function getProcrastinationSc
     fetchRawTasks(userId),
   ]);
 
-  if (habits.length === 0 && tasks.length === 0) {
-    return 0;
-  }
-
-  let habitsRate = 1.0;
-  if (habits.length > 0) {
-    const completed = habits.filter((h) => h.completedToday).length;
-    habitsRate = completed / habits.length;
-  }
-
-  let tasksRate = 1.0;
-  if (tasks.length > 0) {
-    const completed = tasks.filter((t) => t.completed).length;
-    tasksRate = completed / tasks.length;
-  }
-
-  const completionAverage = (habitsRate + tasksRate) / 2;
+  const rates: number[] = [];
+  if (habits.length) rates.push(habits.filter(h => h.completedToday).length / habits.length);
+  if (tasks.length) rates.push(tasks.filter(t => t.completed).length / tasks.length);
+  if (!rates.length) return null;
+  const completionAverage = rates.reduce((sum, rate) => sum + rate, 0) / rates.length;
   const score = Math.max(0, Math.min(100, Math.round(100 - (completionAverage * 100))));
   return score;
 });
@@ -218,7 +182,7 @@ export const getWeeklyStatistics = cache(async function getWeeklyStatistics(user
 
   // Habit metrics integration
   const habitsCompleted = habits.filter((h) => h.completedToday).length;
-  const habitsCompletionRate = habits.length > 0 ? Math.round((habitsCompleted / habits.length) * 100) : 100;
+  const habitsCompletionRate = habits.length > 0 ? Math.round((habitsCompleted / habits.length) * 100) : 0;
   const avgStreak = habits.length > 0 ? habits.reduce((acc, h) => acc + h.streak, 0) / habits.length : 0;
   const habitsConsistency = Math.round(avgStreak);
   const disciplineScore = Math.max(0, Math.min(100, Math.round(habitsCompletionRate * 0.7 + Math.min(avgStreak * 5, 30))));
@@ -226,7 +190,7 @@ export const getWeeklyStatistics = cache(async function getWeeklyStatistics(user
   // Task metrics integration
   const tasksCompleted = tasks.filter((t) => t.completed).length;
   const tasksPending = tasks.filter((t) => !t.completed).length;
-  const tasksCompletionRatio = tasks.length > 0 ? Math.round((tasksCompleted / tasks.length) * 100) : 100;
+  const tasksCompletionRatio = tasks.length > 0 ? Math.round((tasksCompleted / tasks.length) * 100) : 0;
 
   return {
     totalFocusTime, // in minutes
@@ -296,7 +260,7 @@ export const getMonthlyStatistics = cache(async function getMonthlyStatistics(us
 
   // Habit metrics integration
   const habitsCompleted = habits.filter((h) => h.completedToday).length;
-  const habitsCompletionRate = habits.length > 0 ? Math.round((habitsCompleted / habits.length) * 100) : 100;
+  const habitsCompletionRate = habits.length > 0 ? Math.round((habitsCompleted / habits.length) * 100) : 0;
   const avgStreak = habits.length > 0 ? habits.reduce((acc, h) => acc + h.streak, 0) / habits.length : 0;
   const habitsConsistency = Math.round(avgStreak);
   const disciplineScore = Math.max(0, Math.min(100, Math.round(habitsCompletionRate * 0.7 + Math.min(avgStreak * 5, 30))));
@@ -304,7 +268,7 @@ export const getMonthlyStatistics = cache(async function getMonthlyStatistics(us
   // Task metrics integration
   const tasksCompleted = tasks.filter((t) => t.completed).length;
   const tasksPending = tasks.filter((t) => !t.completed).length;
-  const tasksCompletionRatio = tasks.length > 0 ? Math.round((tasksCompleted / tasks.length) * 100) : 100;
+  const tasksCompletionRatio = tasks.length > 0 ? Math.round((tasksCompleted / tasks.length) * 100) : 0;
 
   return {
     totalFocusTime, // in minutes
@@ -343,7 +307,7 @@ export const getAIWeeklyReport = cache(async function getAIWeeklyReport(userId: 
 
   if (sessions.length === 0) {
     return {
-      antiProcrastinationScore: 100,
+      antiProcrastinationScore: null,
       mostProductiveDay: "None",
       mostInterruptedDay: "None",
       averageInterruptionTime: 0,
@@ -494,7 +458,7 @@ export const getAIWeeklyReport = cache(async function getAIWeeklyReport(userId: 
     score += Math.round(returnRatio * 10);
   }
 
-  const antiProcrastinationScore = Math.max(10, Math.min(100, Math.round(score)));
+  const antiProcrastinationScore = totalSessions === 0 ? null : Math.max(10, Math.min(100, Math.round(score)));
 
   return {
     antiProcrastinationScore,
@@ -605,7 +569,7 @@ export const getProductivityTrends = cache(async function getProductivityTrends(
       if (s.completed && s.type === "focus") {
         trends[dateStr].focusMinutes += Math.round(s.duration / 60);
       }
-      if (s.focusScore) {
+      if (typeof s.focusScore === "number") {
         trends[dateStr].focusScores.push(s.focusScore);
       }
     }
@@ -614,27 +578,26 @@ export const getProductivityTrends = cache(async function getProductivityTrends(
   antiProcSessions.forEach((s) => {
     const dateStr = getLocalDateStr(s.startedAt);
     if (trends[dateStr]) {
-      if (s.antiProcrastinationScore) {
+      if (typeof s.antiProcrastinationScore === "number") {
         trends[dateStr].antiProcScores.push(s.antiProcrastinationScore);
       }
     }
   });
 
-  const currentAntiProcScore = 100 - currentProcScore;
 
   const formattedTrends = Object.keys(trends).map((date, idx, arr) => {
     const dayData = trends[date];
     const avgFocusScore = dayData.focusScores.length > 0
       ? Math.round(dayData.focusScores.reduce((a, b) => a + b, 0) / dayData.focusScores.length)
-      : 80;
+      : null;
 
     let avgAntiProcScore = dayData.antiProcScores.length > 0
       ? Math.round(dayData.antiProcScores.reduce((a, b) => a + b, 0) / dayData.antiProcScores.length)
-      : 100;
+      : null;
 
     // Override today's score on the trends with the actual habits+tasks score
-    if (idx === arr.length - 1) {
-      avgAntiProcScore = currentAntiProcScore;
+    if (idx === arr.length - 1 && currentProcScore !== null) {
+      avgAntiProcScore = 100 - currentProcScore;
     }
 
     return {

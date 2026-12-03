@@ -1,7 +1,10 @@
+import { saveSessionRecord } from "@/lib/session-record-id";
+import { detectionInput } from "@/lib/session-input";
+import { apiFailure } from "@/lib/api-failure";
 import { NextResponse } from "next/server";
 import { dbConnect } from "@/lib/mongodb";
 import AntiProcrastinationSession from "@/models/AntiProcrastinationSession";
-import { getAuthUser, isDynamicError } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
 import { revalidateTag } from "next/cache";
 
 export async function POST(req: Request) {
@@ -11,7 +14,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
+    const body = detectionInput.parse(await req.json());
     const {
       sessionId,
       mission,
@@ -30,15 +33,12 @@ export async function POST(req: Request) {
       endedAt,
     } = body;
 
-    if (!sessionId || !mission || !startedAt || !endedAt || !sessionStatus) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
-    }
-
     await dbConnect();
 
     // Upsert the session record based on sessionId
-    const record = await AntiProcrastinationSession.findOneAndUpdate(
-      { sessionId, userId: user.clerkId },
+    const record = await saveSessionRecord(upsert => AntiProcrastinationSession.findOneAndUpdate(
+      { sessionId, userId: user.clerkId, endedAt: { $lte: new Date(endedAt) },
+        sessionStatus: { $in: ["active", sessionStatus] } },
       {
         mission,
         focusDuration,
@@ -55,18 +55,14 @@ export async function POST(req: Request) {
         startedAt: new Date(startedAt),
         endedAt: new Date(endedAt),
       },
-      { returnDocument: "after", upsert: true }
-    );
+      { returnDocument: "after", upsert, runValidators: true }
+    ));
 
     // Invalidate cached analytics
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
 
     return NextResponse.json({ success: true, record });
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to save anti-procrastination session:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to save anti-procrastination session", error);
   }
 }

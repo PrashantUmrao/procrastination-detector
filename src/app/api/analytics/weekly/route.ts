@@ -1,5 +1,6 @@
+import { apiFailure } from "@/lib/api-failure";
 import { NextResponse } from "next/server";
-import { getAuthUser, isDynamicError } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
 import { getWeeklyStatistics } from "@/lib/cached-analytics";
 
 export async function GET() {
@@ -12,10 +13,6 @@ export async function GET() {
     const stats = await getWeeklyStatistics(user.clerkId);
     return NextResponse.json(stats);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to fetch weekly stats:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to fetch weekly stats", error);
   }
 }

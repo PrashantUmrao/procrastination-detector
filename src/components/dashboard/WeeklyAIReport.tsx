@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { Sparkles, RefreshCw } from "lucide-react";
 
 interface InsightsData {
-  antiProcrastinationScore: number;
+  antiProcrastinationScore: number | null;
   mostProductiveDay: string;
   mostInterruptedDay: string;
   averageInterruptionTime: number; // in seconds
@@ -51,7 +51,7 @@ export default function WeeklyAIReport({ insights: propInsights, onRefresh }: We
   }, [onRefresh]);
 
   useEffect(() => {
-    if (propInsights === undefined) {
+    if (!onRefresh && propInsights === undefined) {
       let active = true;
       const load = async () => {
         setHasError(false);
@@ -73,14 +73,8 @@ export default function WeeklyAIReport({ insights: propInsights, onRefresh }: We
       return () => {
         active = false;
       };
-    } else if (propInsights === null) {
-      // Parent load returned null/empty
-      const timer = setTimeout(() => {
-        setHasError(true);
-      }, 0);
-      return () => clearTimeout(timer);
     }
-  }, [propInsights]);
+  }, [propInsights, onRefresh]);
 
   const triggerReanalysis = async () => {
     setIsGenerating(true);
@@ -114,13 +108,13 @@ export default function WeeklyAIReport({ insights: propInsights, onRefresh }: We
           </button>
         </div>
 
-        {hasError ? (
+        {(propInsights === null || (hasError && !propInsights)) ? (
           <div className="flex flex-col items-center justify-center py-12 px-4 border border-dashed border-white/5 rounded bg-black/20 text-center">
             <span className="font-orbitron uppercase text-[9px] tracking-[0.2em] text-white/40 mb-2">
               Unavailable
             </span>
             <p className="font-inter text-[10px] text-white/20 leading-relaxed max-w-[200px]">
-              Unable to load insights. Complete more Focus Sessions to generate analytics.
+              Unable to load insights. Refresh to try again.
             </p>
           </div>
         ) : isGenerating || !insights ? (
@@ -142,7 +136,7 @@ export default function WeeklyAIReport({ insights: propInsights, onRefresh }: We
               </div>
               <div className="flex items-baseline gap-1">
                 <span className="font-mono text-3xl font-extrabold text-white text-glow">
-                  {insights.antiProcrastinationScore}
+                  {insights.antiProcrastinationScore ?? "\u2014"}
                 </span>
                 <span className="font-mono text-xs text-white/30">/ 100</span>
               </div>
@@ -176,6 +170,7 @@ export default function WeeklyAIReport({ insights: propInsights, onRefresh }: We
               <p className="font-inter text-xs text-white/70 leading-relaxed tracking-wide">
                 {insights.totalInterrupted > 0
                   ? `You had ${insights.totalInterrupted} interrupted sessions this week. Exits happened mostly around ${formatSecsToMins(insights.averageInterruptionTime)} elapsed. Keep using Lock-In commit routines to stabilize deep focus.`
+                  : insights.totalCompleted === 0 ? "Complete a focus session to see your weekly guidance."
                   : "Excellent focus stability! Your mind shows perfect composure with zero avoidances recorded. Keep maintaining this deep rhythm."}
               </p>
             </div>
@@ -184,8 +179,8 @@ export default function WeeklyAIReport({ insights: propInsights, onRefresh }: We
       </div>
 
       <div className="mt-6 pt-4 border-t border-t-white/5 flex justify-between items-center text-[10px] text-white/30 font-mono tracking-wider uppercase">
-        <span>Forecast Integrity</span>
-        <span className="text-white">96.8%</span>
+        <span>Sessions Reviewed</span>
+        <span className="text-white">{insights ? insights.totalCompleted + insights.totalInterrupted : "\u2014"}</span>
       </div>
     </div>
   );

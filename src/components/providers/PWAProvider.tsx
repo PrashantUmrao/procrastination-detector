@@ -61,49 +61,18 @@ export function PWAProvider({ children }: { children: React.ReactNode }) {
       window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
       window.addEventListener("appinstalled", handleAppInstalled);
 
-      // Register the service worker
-      if ("serviceWorker" in navigator) {
-        const registerSW = () => {
-          navigator.serviceWorker
-            .register("/sw.js")
-            .then((reg) => {
-              console.log("Service Worker registered successfully with scope:", reg.scope);
-
-              // Auto update when new SW version is detected
-              reg.addEventListener("updatefound", () => {
-                const newWorker = reg.installing;
-                if (newWorker) {
-                  newWorker.addEventListener("statechange", () => {
-                    if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
-                      console.log("New Service Worker version installed and waiting.");
-                    }
-                  });
-                }
-              });
-            })
-            .catch((error) => {
-              console.error("Service Worker registration failed:", error);
-            });
+      const listeners = new AbortController();
+      if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
+        const register = () => {
+          navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
+            .catch(() => console.error("Service worker registration failed"));
         };
-
-        // If page is already loaded, register immediately, else wait for load event
-        if (document.readyState === "complete") {
-          registerSW();
-        } else {
-          window.addEventListener("load", registerSW);
-        }
-
-        // Automatic page refresh on new service worker activation
-        let refreshing = false;
-        navigator.serviceWorker.addEventListener("controllerchange", () => {
-          if (!refreshing) {
-            refreshing = true;
-            window.location.reload();
-          }
-        });
+        if (document.readyState === "complete") register();
+        else window.addEventListener("load", register, { once: true, signal: listeners.signal });
       }
 
       return () => {
+        listeners.abort();
         window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
         window.removeEventListener("appinstalled", handleAppInstalled);
       };

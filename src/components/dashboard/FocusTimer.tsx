@@ -96,17 +96,24 @@ const formatFlowTime = (secs: number) => {
 const FLOW_CONSECUTIVE_SESSIONS_REQUIRED = 3;
 const FLOW_MIN_FOCUS_SCORE = 90;
 const FLOW_MAX_DISTRACTIONS_ALLOWED = 1;
+async function saveSessionUpdate(path: string, options: RequestInit) {
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error(`Session update failed (${response.status})`);
+}
+
 interface FocusTimerProps {
+  accountId: string;
   todayFocusMinutes?: number;
   completedSessions?: number;
   streak?: number;
 }
 
 export default function FocusTimer({
+  accountId,
   todayFocusMinutes: propTodayFocusMinutes,
   completedSessions: propCompletedSessions,
   streak: propStreak,
-}: FocusTimerProps = {}) {
+}: FocusTimerProps) {
   const [mode, setMode] = useState<"focus" | "break">("focus");
   const [timeLeft, setTimeLeft] = useState(25 * 60);
   const [sessionDuration, setSessionDuration] = useState(25 * 60);
@@ -285,7 +292,7 @@ export default function FocusTimer({
       if (response.ok) {
         window.dispatchEvent(new Event("focusSessionSaved"));
       } else {
-        console.error("Failed to save session:", await response.text());
+        console.error("Failed to save session", { status: response.status });
       }
     } catch (err) {
       console.error("Error saving focus session:", err);
@@ -336,16 +343,16 @@ export default function FocusTimer({
   // Load state on mount
   useEffect(() => {
     const load = async () => {
-      const savedMode = localStorage.getItem("pd_timer_mode") as "focus" | "break" | null;
-      const savedTimeLeft = localStorage.getItem("pd_timer_time_left");
-      const savedDuration = localStorage.getItem("pd_timer_duration");
-      const savedIsRunning = localStorage.getItem("pd_timer_is_running");
-      const savedEndTime = localStorage.getItem("pd_timer_end_time");
-      const savedMission = localStorage.getItem("pd_timer_mission");
-      const savedLocked = localStorage.getItem("pd_timer_locked");
-      const savedDistractions = localStorage.getItem("pd_timer_distractions");
-      const savedSound = localStorage.getItem("pd_ambient_sound");
-      const savedVol = localStorage.getItem("pd_ambient_volume");
+      const savedMode = localStorage.getItem(`pd_${accountId}_timer_mode`) as "focus" | "break" | null;
+      const savedTimeLeft = localStorage.getItem(`pd_${accountId}_timer_time_left`);
+      const savedDuration = localStorage.getItem(`pd_${accountId}_timer_duration`);
+      const savedIsRunning = localStorage.getItem(`pd_${accountId}_timer_is_running`);
+      const savedEndTime = localStorage.getItem(`pd_${accountId}_timer_end_time`);
+      const savedMission = localStorage.getItem(`pd_${accountId}_timer_mission`);
+      const savedLocked = localStorage.getItem(`pd_${accountId}_timer_locked`);
+      const savedDistractions = localStorage.getItem(`pd_${accountId}_timer_distractions`);
+      const savedSound = localStorage.getItem(`pd_${accountId}_ambient_sound`);
+      const savedVol = localStorage.getItem(`pd_${accountId}_ambient_volume`);
 
       if (savedMode) setMode(savedMode);
       if (savedMission) setMission(savedMission);
@@ -396,23 +403,24 @@ export default function FocusTimer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Save state updates to localStorage
+  // Save only after restoring this account's timer.
   useEffect(() => {
-    localStorage.setItem("pd_timer_mode", mode);
-    localStorage.setItem("pd_timer_time_left", timeLeft.toString());
-    localStorage.setItem("pd_timer_duration", sessionDuration.toString());
-    localStorage.setItem("pd_timer_is_running", isRunning.toString());
-    localStorage.setItem("pd_timer_mission", mission);
-    localStorage.setItem("pd_timer_locked", isLocked.toString());
-    localStorage.setItem("pd_timer_distractions", distractions.toString());
+    if (!isStateInitialized) return;
+    localStorage.setItem(`pd_${accountId}_timer_mode`, mode);
+    localStorage.setItem(`pd_${accountId}_timer_time_left`, timeLeft.toString());
+    localStorage.setItem(`pd_${accountId}_timer_duration`, sessionDuration.toString());
+    localStorage.setItem(`pd_${accountId}_timer_is_running`, isRunning.toString());
+    localStorage.setItem(`pd_${accountId}_timer_mission`, mission);
+    localStorage.setItem(`pd_${accountId}_timer_locked`, isLocked.toString());
+    localStorage.setItem(`pd_${accountId}_timer_distractions`, distractions.toString());
 
     if (isRunning) {
       const endTime = Date.now() + timeLeft * 1000;
-      localStorage.setItem("pd_timer_end_time", endTime.toString());
+      localStorage.setItem(`pd_${accountId}_timer_end_time`, endTime.toString());
     } else {
-      localStorage.removeItem("pd_timer_end_time");
+      localStorage.removeItem(`pd_${accountId}_timer_end_time`);
     }
-  }, [mode, timeLeft, sessionDuration, isRunning, mission, isLocked, distractions]);
+  }, [accountId, isStateInitialized, mode, timeLeft, sessionDuration, isRunning, mission, isLocked, distractions]);
 
   // Sync ambient sound (Dashboard / Default mode)
   useEffect(() => {
@@ -575,7 +583,7 @@ export default function FocusTimer({
     const antiScore = calculateAntiScore(currentStatus === "completed", distractions, pauseCount);
 
     try {
-      await fetch("/api/anti-procrastination/session", {
+      await saveSessionUpdate("/api/anti-procrastination/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -597,6 +605,7 @@ export default function FocusTimer({
         })
       });
     } catch (e) {
+      setSaveStatus("error");
       console.error("Failed to save anti-procrastination state:", e);
     }
   }, [currentSessionId, mission, sessionDuration, timeLeft, distractions, pauseCount, fullscreenExits, tabSwitches, windowBlurEvents, interruptionTimeline, calculateAntiScore, calculateFocusScore]);
@@ -658,7 +667,7 @@ export default function FocusTimer({
     const sessionsCount = flowSessionsCompleted;
     const avgScore = flowFocusScores.length > 0 
       ? Math.round(flowFocusScores.reduce((a, b) => a + b, 0) / flowFocusScores.length)
-      : 95;
+      : 0;
 
     let reflection = "";
     if (sessionsCount >= 4) {
@@ -672,7 +681,7 @@ export default function FocusTimer({
     setFlowReflectText(reflection);
 
     try {
-      await fetch("/api/flow-history", {
+      await saveSessionUpdate("/api/flow-history", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -686,6 +695,7 @@ export default function FocusTimer({
         })
       });
     } catch (e) {
+      setSaveStatus("error");
       console.error("Failed to save flow history:", e);
     }
 
@@ -704,8 +714,8 @@ export default function FocusTimer({
       setShowFlowInterruptedMessage(false);
     }, 2500);
 
-    localStorage.setItem("pd_recent_focus_sessions", "[]");
-  }, [saveFlowHistory]);
+    localStorage.setItem(`pd_${accountId}_recent_focus_sessions`, "[]");
+  }, [accountId, saveFlowHistory]);
 
 
 
@@ -920,11 +930,11 @@ export default function FocusTimer({
       } else {
         let consecutive = 0;
         try {
-          const recentStr = localStorage.getItem("pd_recent_focus_sessions") || "[]";
+          const recentStr = localStorage.getItem(`pd_${accountId}_recent_focus_sessions`) || "[]";
           const recent = JSON.parse(recentStr);
           recent.push({ completed: true, score, distractions, timestamp: Date.now() });
           if (recent.length > 3) recent.shift();
-          localStorage.setItem("pd_recent_focus_sessions", JSON.stringify(recent));
+          localStorage.setItem(`pd_${accountId}_recent_focus_sessions`, JSON.stringify(recent));
 
           consecutive = recent.filter(
             (s: { completed: boolean; score: number; distractions: number; timestamp: number }) => s.completed && s.score >= FLOW_MIN_FOCUS_SCORE && s.distractions <= FLOW_MAX_DISTRACTIONS_ALLOWED
@@ -960,7 +970,7 @@ export default function FocusTimer({
 
             sessionStartRef.current = new Date();
 
-            fetch("/api/anti-procrastination/session", {
+            saveSessionUpdate("/api/anti-procrastination/session", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -980,7 +990,7 @@ export default function FocusTimer({
                 startedAt: new Date().toISOString(),
                 endedAt: new Date().toISOString()
               })
-            }).catch(() => {});
+            }).catch(() => setSaveStatus("error"));
 
             setTimeout(() => {
               setIsRunning(true);
@@ -1056,6 +1066,7 @@ export default function FocusTimer({
       }, 100);
     }
   }, [
+    accountId,
     calculateFocusScore,
     autoSaveLockInSession,
     saveAntiProcrastinationState,
@@ -1291,9 +1302,9 @@ export default function FocusTimer({
     let nextSound: string | null = soundName;
     if (selectedSound === soundName) {
       nextSound = null;
-      localStorage.setItem("pd_ambient_sound", "none");
+      localStorage.setItem(`pd_${accountId}_ambient_sound`, "none");
     } else {
-      localStorage.setItem("pd_ambient_sound", soundName);
+      localStorage.setItem(`pd_${accountId}_ambient_sound`, soundName);
     }
     setSelectedSound(nextSound);
 
@@ -1319,7 +1330,7 @@ export default function FocusTimer({
     if (newVol > 0 && isMuted) {
       setIsMuted(false);
     }
-    localStorage.setItem("pd_ambient_volume", newVol.toString());
+    localStorage.setItem(`pd_${accountId}_ambient_volume`, newVol.toString());
   };
 
   const toggleMute = useCallback(() => {
@@ -1387,7 +1398,7 @@ export default function FocusTimer({
         // Log active session initially
         const score = calculateFocusScore(false, 0, 0);
         const antiScore = calculateAntiScore(false, 0, 0);
-        fetch("/api/anti-procrastination/session", {
+        saveSessionUpdate("/api/anti-procrastination/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1407,7 +1418,7 @@ export default function FocusTimer({
             startedAt: new Date().toISOString(),
             endedAt: new Date().toISOString()
           })
-        }).catch(err => console.error("Initial anti-procrastination save error:", err));
+        }).catch(() => setSaveStatus("error"));
       }
     } catch (err) {
       console.error("Failed to enter fullscreen:", err);
@@ -1437,9 +1448,9 @@ export default function FocusTimer({
       console.error("Failed to exit fullscreen:", err);
     } finally {
       setFocusOverlayState("inactive");
-      localStorage.setItem("pd_last_focus_exit_time", Date.now().toString());
+      localStorage.setItem(`pd_${accountId}_last_focus_exit_time`, Date.now().toString());
     }
-  }, [isFlowStateActive, breakFlowState]);
+  }, [accountId, isFlowStateActive, breakFlowState]);
 
   // Sync Fullscreen browser changes
   useEffect(() => {
@@ -1453,7 +1464,7 @@ export default function FocusTimer({
           if (isFlowStateActive) {
             breakFlowState();
           }
-          localStorage.setItem("pd_last_focus_exit_time", Date.now().toString());
+          localStorage.setItem(`pd_${accountId}_last_focus_exit_time`, Date.now().toString());
         }
       }
     };
@@ -1469,7 +1480,7 @@ export default function FocusTimer({
       document.removeEventListener("mozfullscreenchange", handleFullscreenChange);
       document.removeEventListener("MSFullscreenChange", handleFullscreenChange);
     };
-  }, [isFullFocusActive, isFlowStateActive, breakFlowState, isLockInActive]);
+  }, [accountId, isFullFocusActive, isFlowStateActive, breakFlowState, isLockInActive]);
 
   // Prevent scroll when in Full Focus
   useEffect(() => {
@@ -1794,7 +1805,7 @@ export default function FocusTimer({
     // Save initial state record
     const score = calculateFocusScore(false, 0, 0);
     const antiScore = calculateAntiScore(false, 0, 0);
-    fetch("/api/anti-procrastination/session", {
+    saveSessionUpdate("/api/anti-procrastination/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1814,7 +1825,7 @@ export default function FocusTimer({
         startedAt: new Date().toISOString(),
         endedAt: new Date().toISOString()
       })
-    }).catch(() => {});
+    }).catch(() => setSaveStatus("error"));
 
     // Enter fullscreen commitment
     setIsEntering(true);

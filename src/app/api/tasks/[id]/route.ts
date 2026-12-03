@@ -1,7 +1,9 @@
+import { taskChanges } from "@/lib/routine-input";
+import { apiFailure } from "@/lib/api-failure";
 import { NextResponse } from "next/server";
 import { dbConnect } from "@/lib/mongodb";
 import Task from "@/models/Task";
-import { getAuthUser, isDynamicError } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
 import { revalidateTag } from "next/cache";
 
 // PATCH: Update properties of a single task (toggle completion, edit title/category)
@@ -16,36 +18,16 @@ export async function PATCH(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
-    const { title, category, completed } = body;
-
-    await dbConnect();
-
-    // Verify ownership
-    const task = await Task.findOne({ _id: id, userId: user.clerkId });
-    if (!task) {
-      return NextResponse.json({ error: "Task not found" }, { status: 404 });
-    }
-
-    const updateFields: Record<string, string | number | boolean> = {};
-    if (title !== undefined) updateFields.title = title;
-    if (category !== undefined) updateFields.category = category;
-    if (completed !== undefined) updateFields.completed = completed;
-
+    const changes = taskChanges.parse(await req.json());
     const updatedTask = await Task.findOneAndUpdate(
-      { _id: id, userId: user.clerkId },
-      { $set: updateFields },
-      { new: true }
+      { _id: id, userId: user.clerkId }, { $set: changes }, { returnDocument: "after", runValidators: true }
     );
+    if (!updatedTask) return NextResponse.json({ error: "Task not found" }, { status: 404 });
 
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
     return NextResponse.json(updatedTask);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to update task:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to update task", error);
   }
 }
 
@@ -71,10 +53,6 @@ export async function DELETE(
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
     return NextResponse.json({ success: true });
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to delete task:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to delete task", error);
   }
 }

@@ -1,0 +1,151 @@
+PROCRASTI RELEASE VERIFICATION
+3 December 2026
+
+Decision
+The local release candidate passed the checks below. Staging and signed-in production acceptance are outstanding. No production deployment, account import, credential rotation, index creation or live database write was performed during this review.
+
+Baseline and recovery point
+The source checkpoint includes the tracked tree and existing untracked fixes at Git HEAD 5a61ac2af8aadb015fed6b3a07b6e60513c9283b. Its tar entry count was checked. Ignored environment files and dependencies were excluded.
+Archive: C:\Users\prash\AppData\Local\Temp\procrasti-checkpoint-59566059-34f8-4ceb-9ea1-de504c3fd25a.tar
+SHA-256: 1F16D9BD7475D9DDCE0117B8F95F61F9AA93C1324C4CE8F964745EB3AAEE1510
+Copy the archive to durable private storage before release. For source recovery, extract it into a fresh directory and compare or reapply the desired files. The earlier fixes include uncommitted files, so checking out HEAD alone does not reproduce the baseline. A source archive cannot recover database records or provider configuration.
+
+Previously resolved
+The earlier Atlas DNS issue was resolved before this review. The read-only Atlas ping succeeded again. Connection configuration, pooling, bounded retries and automatic reconnection were preserved. Prior ownership filters, atomic task/habit reorders, habit completion idempotence, Retry behavior, and removal of sample-record insertion passed the replica-set suite.
+
+New findings and decisions
+1. The initial production dependency audit reported seven affected packages, including two critical severity findings. Upgraded the existing Next.js and matching lint configuration to 16.5.0, Mongoose to 9.13.2, and Zod to 4.6.7. Refreshed affected transitive dependencies. Final npm audit, including dev dependencies, reported zero findings. Node 22.20.0 was used locally. The framework's new partial prefetching setting preserves the app's previous prefetch behavior.
+2. FocusTimer stored missions, timers and session summaries in origin-wide browser keys. Account changes could load a prior account's draft. Each account now has its own keys, and writes wait for restoration. Legacy unowned browser drafts are left in place and never imported into a signed-in account. Atlas history remains independent of these local drafts.
+3. The session write routes accepted weakly validated inputs and several remaining endpoints logged raw exceptions or returned generic 500s. Schemas now validate dates, chronological order, numeric ranges, session states and event shapes. Ownership comes from the authenticated user. The routes use the shared redacted diagnostics and request IDs. Explicit cross-origin browser writes are rejected by the proxy. Authenticated private responses get a no-store policy. Raw Clerk errors were removed from browser logs. The JSON-LD sinks reviewed serialize application-authored metadata.
+4. Replaying an append-only session submission could create a second row. New writes derive an owner- and collection-scoped ID from the normalized record and use insert-only upserts. Concurrent insert races get one owner-scoped retry. Completed detection sessions reject stale active snapshots. This applies to new submissions. Existing history was not rewritten, deduplicated or backfilled. Distinct payloads remain distinct for the append-only routes.
+5. Historical charts synthesized scores of 80 and 100, the insight card displayed a fixed 96.8% forecast figure, and empty routine lists could produce a risk assessment. Unmeasured scores now use null and the card reports the actual number of reviewed sessions. Both available routine categories retain equal weight when present. Dashboard refreshes cancel superseded requests. Analytics queries for tasks, habits, focus and lock sessions read the fields used by the calculators. The all-time streak and some totals still scale with a user's history. Production load and capacity benchmarking remain open.
+6. The previous worker's general cache fallback could store unclassified responses. Cache names were also shared across releases. The worker now serves an explicit set of public assets, fetches the offline shell without credentials, versions the cache by the Next build ID and removes superseded application caches. Application records are in Atlas. Worker updates do not force-reload an active timer. Old console listener registrations were removed. The locally served manifest dimensions match the files. Live production still serves the old manifest.
+7. Vercel is the observed host. HTTPS GET of the public site succeeded. Its public HTML contains a development Clerk publishable key. Clerk's official domain API confirmed that the two configured local development keys belong to the same instance. No live secret, production OAuth provider, Clerk certificate configuration, WAF policy, function-region configuration or historical private runtime log was available for inspection.
+8. Atlas read-only inspection found atlasAdmin on the application credential. The unique users.clerkId index exists. The required unique sparse users.productionClerkId index does not yet exist on the live database. These are release gates for the credential and Clerk changes.
+9. No general distributed API rate limit was established from the repository. Vercel Firewall rules require provider-level verification. The application has no request-time filesystem store. Asset precaching writes public/sw.js at build time.
+10. The .env files are ignored, untracked, and absent from the locally available Git history under their current filenames. Exact-value scanning of all 43 built client assets found zero occurrences of the configured Clerk secret or MongoDB URI. This does not attest to historical external logs or other credentials.
+
+Verification evidence
+* npm run build, tsc --noEmit, npm run lint, git diff --check and node --test scripts/storage.test.cjs passed.
+* The isolated MongoDB replica set exercised all 16 route files. Test doubles supplied Clerk identity and Next cache APIs. This covers handler logic with actual MongoDB queries, inserts, transactions and rollback. It does not exercise real sign-in or the deployed Next data cache.
+* Tasks and habits: CRUD, list reordering, cross-account update/delete denial, repeated completion, atomic edit/delete/reorder rollback, deletion followed by a genuinely empty read.
+* Dashboard and legacy insights: empty history, aggregation from stored sessions, parity of insights, and historical ownership through a verified-style migration mapping fixture.
+* Focus sessions, lock-in, flow history and detection: signed-out rejection, invalid input rejection, valid owner-scoped persistence and concurrent exact replay. Stale updates to completed detection records were rejected. Weekly, monthly, trends, heatmap, focus stats and lock-in stats returned success for the test identity.
+* Interruption: cold startup while the test replica was unavailable returned 503, then all four original routes recovered after startup. A later replica stop/restart retained the same task/habit IDs. Real authenticated production traffic was not used.
+* Local release in a fresh headless Chrome profile: the authentication form rendered at 390, 768 and 1440 CSS pixels without horizontal overflow. No page exception or resource error was observed during the public-page smoke test. The expected local Clerk development-key warning remained. Chrome reported zero installability errors and an activated service worker. The cache contained the offline page and zero API/auth/dashboard URLs. Navigation to the dashboard with the test origin stopped displayed the offline page.
+* Live signed-out GET probes returned 401 for all 16 route paths. No mutation method was sent to production. The deployed favicon still declares "any" and its screenshot declares 1280x720. The fixed build uses 32x32 and 1024x519 respectively.
+* Unverified: real signed-in production or staging CRUD, button-driven outage recovery in an authenticated browser, signup and verification, OAuth, sign-out, renewal, account switching, cross-device persistence, persistence across a deployed release, physical-device installation, private-browser console, production latency, and production load. These require the relevant environment and consenting test accounts.
+
+Required environment and manual release procedure
+1. In Vercel, record the current production deployment ID, the build command, Node version, environment scopes, function region and rollback target. In the secret manager, preserve the current version identifiers for an authorized rollback. Do not put values in this report or in Git. Ensure Preview uses isolated data and a separate Clerk test environment.
+2. Required variables are MONGODB_URI (server only), CLERK_SECRET_KEY (server only), and NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY (browser/build time). Select the Next.js preset, Node 22.x compatible with the tested release, lockfile installation, and npm run build so the service worker is regenerated. Configure runtime and build environments in the intended Vercel scope. Leave the working production Atlas hostname, database selection, network rules and pool settings alone.
+3. Take an Atlas snapshot and verify restoration to an isolated database. Record per-collection counts and per-owner inventory at a known time. Export Clerk source accounts securely. Agree on a maintenance window and how writes and signups will be reconciled during cutover. Preserve the source instance.
+4. In Atlas Database Access, prepare a dedicated application database user with readWrite on the existing application database only. Restrict the credential to the intended cluster where supported. Use a staging credential with the corresponding staging scope first. Verify reads, inserts, updates, deletes, transactions and index availability there. Obtain explicit approval before changing the live credential or production database. Switch only the credential portion through the deployment secret manager after approval. Keep the working credential available for rollback during verification. Remove its excessive application access only after acceptance and approval.
+5. In Clerk, configure the production domain for this application. Complete the domain DNS and certificate checks. Configure Google and GitHub in the production instance with the provider callback URL Clerk supplies. Verify the application's /auth, /auth/sso-callback, /dashboard and sign-out return to /. Set up matching production keys from this instance. Actual provider secrets and the live key pair have not been inspected.
+6. Dry-run the official Clerk export/import workflow with explicitly named source and destination instances. Choose an export method that supports the needed credentials and MFA factors. Plan for password resets or re-enrollment where required. The destination mints new user IDs. Build a protected one-to-one source/destination ID mapping from verified import results. Never infer account ownership from email or client metadata.
+7. In an isolated rehearsal, check every source ID against users.clerkId, every destination ID against the verified destination account and import provenance, uniqueness of both columns, conflicts with existing clerkId or productionClerkId values, and coverage of owners with history. Reject ambiguous, missing and conflicting mappings. Verify the unique sparse index on users.productionClerkId. After backup verification and explicit production approval, the DBA can create that index on the existing users collection and apply only reviewed, conditional mappings to the matching existing users. Preserve all users.clerkId and historical userId values. Reconcile counts and test returning migrated users before opening signups. No production mapping file was provided or applied.
+8. Deploy the candidate to isolated staging using the approved provider workflow. Run the real-browser acceptance sequence below. In Vercel Firewall, inspect existing rate rules, observe normal bursts for /api/* and configure separate write and expensive analytics limits consistent with that observed traffic and the plan. Verify legitimate shared-IP use, 429 behavior and recovery in staging. Inspect function logs using response requestId, operation, reason and status. Watch Atlas pool utilization at expected concurrency. Avoid logging bodies, authorization headers, keys, URIs or user records.
+9. Obtain separate explicit approval for production deployment, any database mutation, credential change and Clerk migration. Prefer independently reversible application and identity releases. Promote the tested artifact with the correct environment scope. Changing the public Clerk key requires a rebuild. Verify production with the same signer and browser scenarios before marking the incident closed.
+
+Acceptance checklist for staging, then approved production
+[ ] Verified snapshot restore, rollback target, protected mapping inventory and environment scopes.
+[ ] Restricted Atlas credential tested; both required users indexes confirmed.
+[ ] Production Clerk credentials correspond to the same intended instance, domain DNS and TLS validated, and both OAuth providers configured.
+[ ] Signup, verification, sign-in, renewal, sign-out and switching between two consenting accounts tested.
+[ ] All four original GETs return 200 with a real session and the expected previous history. Test records only in isolated staging or an explicitly approved test account.
+[ ] Task/habit add, edit, complete, reorder and delete work in the browser; failures remain visible; Retry returns current saved data after a temporary staging interruption.
+[ ] Focus, lock-in and detection saves populate dashboard and weekly insights. Confirm cache invalidation in the framework.
+[ ] Verify records and account isolation after refresh, logout/login, restart, second device and deployment replacement.
+[ ] Check signed-in layouts on mobile, tablet and desktop, public and private console/network logs, PWA install/update/offline recovery, rate limiting and operational metrics.
+
+Rollback and recovery
+For a release regression, stop promotion and use Vercel Deployments to restore the recorded known-good deployment. Verify environment compatibility; a deployment rollback does not reverse provider or database changes. Restore the previous tested secret versions only with authorization. If identity cutover has started, pause signups/writes and reconcile accounts created since cutover before switching identity providers back. Keep the mapping and all application history intact. Use an isolated restore to investigate any data discrepancy before deciding on a separate, approved data recovery. Avoid resetting the live database. Verify access using an existing account after rollback and monitor 401, 409, 500, 503 and Atlas utilization.
+
+Reference documentation
+Clerk production: https://clerk.com/docs/guides/development/deployment/production
+Clerk migration: https://clerk.com/docs/guides/development/migrating/clerk-to-clerk
+Atlas users: https://www.mongodb.com/docs/atlas/security-add-mongodb-users/
+Vercel WAF: https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting
+Vercel rollback: https://vercel.com/docs/instant-rollback
+
+Files changed in this review (relative to the pre-review source checkpoint)
+PRODUCTION-READINESS.txt
+scripts/storage.test.cjs
+src/lib/api-failure.ts
+src/lib/session-input.ts
+src/lib/session-record-id.ts
+next.config.ts
+package-lock.json
+package.json
+public/sw.js
+scripts/generate-sw-precache.js
+scripts/sw.template.js
+src/app/api/analytics/heatmap/route.ts
+src/app/api/analytics/monthly/route.ts
+src/app/api/analytics/trends/route.ts
+src/app/api/analytics/weekly/route.ts
+src/app/api/anti-procrastination/session/route.ts
+src/app/api/flow-history/route.ts
+src/app/api/focus-sessions/route.ts
+src/app/api/focus-sessions/stats/route.ts
+src/app/api/lock-in/route.ts
+src/app/api/lock-in/stats/route.ts
+src/app/offline/page.tsx
+src/components/auth/AuthClient.tsx
+src/components/dashboard/AnalyticsCharts.tsx
+src/components/dashboard/DashboardClient.tsx
+src/components/dashboard/FocusTimer.tsx
+src/components/dashboard/ProductivityScore.tsx
+src/components/dashboard/WeeklyAIReport.tsx
+src/components/providers/PWAProvider.tsx
+src/lib/cached-analytics.ts
+src/lib/dashboard-service.ts
+src/proxy.ts
+
+Full release file list (all outstanding changes, including preserved prior work)
+ M next.config.ts
+ M package-lock.json
+ M package.json
+ M public/sw.js
+ M scripts/generate-sw-precache.js
+ M scripts/sw.template.js
+ M src/app/api/analytics/heatmap/route.ts
+ M src/app/api/analytics/monthly/route.ts
+ M src/app/api/analytics/trends/route.ts
+ M src/app/api/analytics/weekly/route.ts
+ M src/app/api/anti-procrastination/insights/route.ts
+ M src/app/api/anti-procrastination/session/route.ts
+ M src/app/api/dashboard/route.ts
+ M src/app/api/flow-history/route.ts
+ M src/app/api/focus-sessions/route.ts
+ M src/app/api/focus-sessions/stats/route.ts
+ M src/app/api/habits/[id]/route.ts
+ M src/app/api/habits/route.ts
+ M src/app/api/lock-in/route.ts
+ M src/app/api/lock-in/stats/route.ts
+ M src/app/api/tasks/[id]/route.ts
+ M src/app/api/tasks/route.ts
+ M src/app/layout.tsx
+ M src/app/manifest.webmanifest
+ M src/app/offline/page.tsx
+ M src/components/auth/AuthClient.tsx
+ M src/components/dashboard/AnalyticsCharts.tsx
+ M src/components/dashboard/DashboardClient.tsx
+ M src/components/dashboard/FocusTimer.tsx
+ M src/components/dashboard/HabitTracker.tsx
+ M src/components/dashboard/ProductivityScore.tsx
+ M src/components/dashboard/TaskTimeline.tsx
+ M src/components/dashboard/WeeklyAIReport.tsx
+ M src/components/providers/PWAProvider.tsx
+ M src/lib/auth.ts
+ M src/lib/cached-analytics.ts
+ M src/lib/dashboard-service.ts
+ M src/lib/mongodb.ts
+ M src/models/User.ts
+ M src/proxy.ts
+?? PRODUCTION-READINESS.txt
+?? scripts/storage.test.cjs
+?? src/lib/api-failure.ts
+?? src/lib/routine-input.ts
+?? src/lib/session-input.ts
+?? src/lib/session-record-id.ts

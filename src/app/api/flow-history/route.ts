@@ -1,7 +1,10 @@
+import { saveSessionRecord, sessionRecordId } from "@/lib/session-record-id";
+import { flowInput } from "@/lib/session-input";
+import { apiFailure } from "@/lib/api-failure";
 import { NextResponse } from "next/server";
 import { dbConnect } from "@/lib/mongodb";
 import FlowHistory from "@/models/FlowHistory";
-import { getAuthUser, isDynamicError } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
 import { revalidateTag } from "next/cache";
 
 export async function POST(req: Request) {
@@ -11,16 +14,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
+    const body = flowInput.parse(await req.json());
     const { startedAt, endedAt, duration, sessions, averageFocusScore, maxContinuousFlow, reflection } = body;
-
-    if (!startedAt || !endedAt || typeof duration !== "number" || typeof sessions !== "number") {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
-    }
 
     await dbConnect();
 
-    const record = await FlowHistory.create({
+    const fields = {
       userId: user.clerkId,
       startedAt: new Date(startedAt),
       endedAt: new Date(endedAt),
@@ -29,17 +28,18 @@ export async function POST(req: Request) {
       averageFocusScore: averageFocusScore || 0,
       maxContinuousFlow: maxContinuousFlow || 0,
       reflection: reflection || "",
-    });
+    };
+    const record = await saveSessionRecord(upsert => FlowHistory.findOneAndUpdate(
+      { _id: sessionRecordId("FlowHistory", fields), userId: user.clerkId },
+      { $setOnInsert: { ...fields, createdAt: new Date(), updatedAt: new Date() } },
+      { upsert, returnDocument: "after", timestamps: false, runValidators: true }
+    ));
 
     // Invalidate cached analytics
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
 
     return NextResponse.json({ success: true, record });
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to save flow history:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to save flow history", error);
   }
 }

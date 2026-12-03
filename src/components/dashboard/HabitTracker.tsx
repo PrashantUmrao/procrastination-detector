@@ -81,42 +81,32 @@ export default function HabitTracker() {
     try {
       setIsLoading(true);
 
-      // 1. Identify deleted habits and sync delete requests
-      const currentIds = new Set(editableHabits.map((h) => h._id));
-      const deletedHabits = habits.filter((h) => !currentIds.has(h._id));
-      for (const h of deletedHabits) {
-        await fetch(`/api/habits/${h._id}`, { method: "DELETE" });
-      }
-
-      // 2. Map displayOrder to array index for manual reordering
-      const reorderedList = editableHabits.map((h, index) => ({
-        ...h,
-        displayOrder: index,
-      }));
-
-      // Update ordering batch-wise
-      await fetch("/api/habits", {
+      const currentIds = new Set(editableHabits.map(habit => habit._id));
+      const edits = editableHabits.flatMap(habit => {
+        const original = habits.find(item => item._id === habit._id);
+        if (!original || (original.title === habit.title && original.time === habit.time)) return [];
+        return [{
+          id: habit._id,
+          ...(original.title !== habit.title && { title: habit.title }),
+          ...(original.time !== habit.time && { time: habit.time ?? "" }),
+        }];
+      });
+      const res = await fetch("/api/habits", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ habits: reorderedList }),
+        body: JSON.stringify({
+          habits: editableHabits.map((habit, displayOrder) => ({ id: habit._id, displayOrder })),
+          deletedIds: habits.filter(habit => !currentIds.has(habit._id)).map(habit => habit._id),
+          edits,
+        }),
       });
-
-      // 3. Update field modifications (title, time) for existing habits
-      for (const h of reorderedList) {
-        const original = habits.find((o) => o._id === h._id);
-        if (original && (original.title !== h.title || original.time !== h.time)) {
-          await fetch(`/api/habits/${h._id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: h.title, time: h.time }),
-          });
-        }
-      }
-
-      await fetchHabitsList();
+      if (!res.ok) throw new Error("Routine save failed");
+      setHabits(await res.json());
       setIsEditing(false);
       window.dispatchEvent(new Event("habitUpdated"));
     } catch (e) {
+      setIsEditing(false);
+      setLoadError("Could not finish saving your routine. Retry to reload the saved list.");
       console.error("Failed to save habits routine:", e);
     } finally {
       setIsLoading(false);
@@ -176,15 +166,16 @@ export default function HabitTracker() {
         }),
       });
 
-      if (res.ok) {
-        setShowAddModal(false);
-        setNewHabitTitle("");
-        setNewHabitTime("");
-        setNewHabitCategory("Personal");
-        await fetchHabitsList();
-        window.dispatchEvent(new Event("habitUpdated"));
-      }
+      if (!res.ok) throw new Error("Routine creation failed");
+      setShowAddModal(false);
+      setNewHabitTitle("");
+      setNewHabitTime("");
+      setNewHabitCategory("Personal");
+      await fetchHabitsList();
+      window.dispatchEvent(new Event("habitUpdated"));
     } catch (err) {
+      setShowAddModal(false);
+      setLoadError("Could not confirm the new routine. Retry to check the saved list.");
       console.error("Failed to add custom routine:", err);
     } finally {
       setIsLoading(false);

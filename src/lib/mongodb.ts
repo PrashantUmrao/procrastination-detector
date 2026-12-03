@@ -1,51 +1,63 @@
 import mongoose from "mongoose";
 
-export class DatabaseConnectionError extends Error {}
+const transientCodes = new Set(["EAI_AGAIN", "ETIMEOUT", "ETIMEDOUT", "ECONNRESET", "ECONNREFUSED"]);
+const networkErrors = new Set(["MongooseServerSelectionError", "MongoServerSelectionError", "MongoNetworkError", "MongoNetworkTimeoutError", "MongoWaitQueueTimeoutError", "MongoPoolClearedError"]);
 
-const MONGODB_URI = process.env.MONGODB_URI;
-
-if (!MONGODB_URI) {
-  throw new Error("Please define the MONGODB_URI environment variable inside .env.local");
+export class DatabaseConnectionError extends Error {
+  constructor(readonly reason: string) {
+    super("Database connection unavailable");
+  }
 }
 
-interface MongooseCache {
-  conn: typeof mongoose | null;
-  promise: Promise<typeof mongoose> | null;
+export function databaseFailure(error: unknown): string | undefined {
+  if (error instanceof DatabaseConnectionError) return error.reason;
+  if (!error || typeof error !== "object") return;
+  const { name, code } = error as { name?: string; code?: string | number };
+  if (code === 18 || code === 8000) return "atlas-authentication";
+  if (code === 13) return "database-permission";
+  if (code === "ENOTFOUND" || code === "ENODATA") return "dns-record-missing";
+  if (transientCodes.has(String(code))) return "network";
+  if (name && networkErrors.has(name)) return "server-selection-or-network";
+  if (name === "MongoParseError") return "invalid-uri";
 }
 
 declare global {
-  var mongooseCache: MongooseCache | undefined;
+  var databaseConnection: Promise<typeof mongoose> | undefined;
 }
 
-const cached = (globalThis.mongooseCache || (globalThis.mongooseCache = { conn: null, promise: null })) as MongooseCache;
+async function openDatabase() {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) throw new DatabaseConnectionError("missing-uri");
 
-export async function dbConnect() {
-  if (cached.conn) {
-    return cached.conn;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const client = await mongoose.connect(uri, {
+        minPoolSize: 0,
+        maxPoolSize: 10,
+        maxIdleTimeMS: 60000,
+        waitQueueTimeoutMS: 4000,
+        serverSelectionTimeoutMS: 4000,
+        connectTimeoutMS: 4000,
+        bufferCommands: false,
+      });
+      // The driver monitors and reconnects a live pool after a network outage.
+      client.connection.once("close", () => { globalThis.databaseConnection = undefined; });
+      return client;
+    } catch (error) {
+      const reason = databaseFailure(error) ?? "connection-initialization";
+      console.error("[mongodb] connect failed", { reason, attempt });
+      if (attempt >= 2 || (reason !== "network" && reason !== "server-selection-or-network")) {
+        throw new DatabaseConnectionError(reason);
+      }
+      await new Promise(resolve => setTimeout(resolve, 200 + Math.random() * 200));
+    }
   }
+}
 
-  if (!cached.promise) {
-    const opts = {
-      bufferCommands: false,
-      serverSelectionTimeoutMS: 5000, // Timeout after 5s instead of 30s
-      connectTimeoutMS: 5000,
-      socketTimeoutMS: 10000,
-      family: 4, // Force IPv4 connection to database
-    };
-
-    cached.promise = mongoose.connect(MONGODB_URI!, opts).then((m) => m);
-  }
-
-  try {
-    console.log("[dbConnect] Resolving MongoDB connection...");
-    const start = Date.now();
-    cached.conn = await cached.promise;
-    console.log(`[dbConnect] MongoDB resolved successfully in ${Date.now() - start}ms`);
-  } catch (e) {
-    console.error("[dbConnect] Failed to connect to MongoDB Atlas cluster. Error details:", e);
-    cached.promise = null;
-    throw new DatabaseConnectionError("Could not connect to MongoDB", { cause: e });
-  }
-
-  return cached.conn;
+export function dbConnect() {
+  globalThis.databaseConnection ??= openDatabase().catch(error => {
+    globalThis.databaseConnection = undefined;
+    throw error;
+  });
+  return globalThis.databaseConnection;
 }

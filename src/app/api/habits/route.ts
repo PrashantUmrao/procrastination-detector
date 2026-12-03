@@ -1,39 +1,10 @@
+import { habitFields, orderList, routineEdits } from "@/lib/routine-input";
+import { apiFailure } from "@/lib/api-failure";
 import { NextResponse } from "next/server";
-import { DatabaseConnectionError, dbConnect } from "@/lib/mongodb";
+import { dbConnect } from "@/lib/mongodb";
 import Habit from "@/models/Habit";
-import { getAuthUser, isDynamicError } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
 import { revalidateTag } from "next/cache";
-
-const DEFAULT_HABITS_TEMPLATE = [
-  {
-    title: "Wake Before 6:00 AM",
-    time: "6:00 AM",
-    category: "Morning",
-    displayOrder: 0,
-    isDefault: true,
-  },
-  {
-    title: "Plan Your Day Before Starting",
-    time: "",
-    category: "Work",
-    displayOrder: 1,
-    isDefault: true,
-  },
-  {
-    title: "Complete Three Focus Duels",
-    time: "",
-    category: "Work",
-    displayOrder: 2,
-    isDefault: true,
-  },
-  {
-    title: "Review Today's Progress",
-    time: "8:30 PM",
-    category: "Personal",
-    displayOrder: 3,
-    isDefault: true,
-  },
-];
 
 // GET: Fetch all habits for the authenticated user
 export async function GET() {
@@ -45,28 +16,11 @@ export async function GET() {
 
     await dbConnect();
 
-    let habits = await Habit.find({ userId: user.clerkId }).sort({ displayOrder: 1 });
-
-    // Automatically create default habits if none exist
-    if (habits.length === 0) {
-      const recordsToInsert = DEFAULT_HABITS_TEMPLATE.map((h) => ({
-        ...h,
-        userId: user.clerkId,
-      }));
-      await Habit.insertMany(recordsToInsert);
-      habits = await Habit.find({ userId: user.clerkId }).sort({ displayOrder: 1 });
-    }
+    const habits = await Habit.find({ userId: user.clerkId }).sort({ displayOrder: 1, _id: 1 });
 
     return NextResponse.json(habits);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    if (error instanceof DatabaseConnectionError) {
-      return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
-    }
-    console.error("Failed to fetch habits:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to fetch habits", error);
   }
 }
 
@@ -78,12 +32,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
-    const { title, time, category } = body;
-
-    if (!title) {
-      return NextResponse.json({ error: "Title is required" }, { status: 400 });
-    }
+    const { title, time, category } = habitFields.parse(await req.json());
 
     await dbConnect();
 
@@ -106,11 +55,7 @@ export async function POST(req: Request) {
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
     return NextResponse.json(newHabit);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to create habit:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to create habit", error);
   }
 }
 
@@ -123,32 +68,40 @@ export async function PUT(req: Request) {
     }
 
     const body = await req.json();
-    const { habits } = body;
-
-    if (!Array.isArray(habits)) {
-      return NextResponse.json({ error: "Invalid habits list" }, { status: 400 });
+    const rows = orderList.parse(body?.habits);
+    const { edits, deletedIds } = routineEdits.parse(body);
+    const kept = new Set(rows.map(row => row.id));
+    if (deletedIds.some(id => kept.has(id)) || edits.some(edit => !kept.has(edit.id))) {
+      return NextResponse.json({ error: "Invalid routine changes" }, { status: 400 });
     }
-
-    await dbConnect();
-
-    // Update each habit in the batch (matching ID and user)
-    const updatePromises = habits.map((h: { _id?: string; id?: string; displayOrder: number }) =>
-      Habit.updateOne(
-        { _id: h._id || h.id, userId: user.clerkId },
-        { $set: { displayOrder: h.displayOrder } }
-      )
-    );
-
-    await Promise.all(updatePromises);
-
-    const updatedList = await Habit.find({ userId: user.clerkId }).sort({ displayOrder: 1 });
+    const changes = new Map(edits.map(({ id, ...fields }) => [id, fields]));
+    const db = await dbConnect();
+    const matched = await db.connection.transaction(async session => {
+      if (deletedIds.length) {
+        const removed = await Habit.deleteMany({ userId: user.clerkId, _id: { $in: deletedIds } }, { session });
+        if (removed.deletedCount !== deletedIds.length) {
+          await session.abortTransaction();
+          return false;
+        }
+      }
+      if (!rows.length) return true;
+      const result = await Habit.bulkWrite(rows.map(row => ({
+        updateOne: {
+          filter: { _id: row.id, userId: user.clerkId },
+          update: { $set: { ...changes.get(row.id!), displayOrder: row.displayOrder } },
+        },
+      })), { session });
+      if (result.matchedCount !== rows.length) {
+        await session.abortTransaction();
+        return false;
+      }
+      return true;
+    });
+    if (!matched) return NextResponse.json({ error: "List changed. Reload before reordering." }, { status: 409 });
+    const updatedList = await Habit.find({ userId: user.clerkId }).sort({ displayOrder: 1, _id: 1 });
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
     return NextResponse.json(updatedList);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to batch update habits:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to batch update habits", error);
   }
 }

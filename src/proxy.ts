@@ -6,6 +6,11 @@ export default clerkMiddleware(async (auth, req) => {
   const { pathname } = req.nextUrl;
   
   const isProtectedRoute = pathname.startsWith("/dashboard") || pathname.startsWith("/api");
+  const origin = req.headers.get("origin");
+  if (pathname.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+      ((origin && origin !== req.nextUrl.origin) || req.headers.get("sec-fetch-site") === "cross-site")) {
+    return NextResponse.json({ error: "Cross-origin write denied" }, { status: 403 });
+  }
   const isAuthRoute = pathname.startsWith("/auth");
 
   // If signed in and accessing the auth page, redirect directly to dashboard
@@ -22,6 +27,11 @@ export default clerkMiddleware(async (auth, req) => {
       });
     }
     return NextResponse.redirect(new URL("/auth", req.url));
+  }
+  if (isProtectedRoute) {
+    const response = NextResponse.next();
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
   }
 });
 

@@ -328,7 +328,6 @@ function AuthFormContainer() {
         setError("Sign in is incomplete. Please check your inputs.");
       }
     } catch (err) {
-      console.error(err);
       const msg = getClerkErrorMessage(err, "Failed to sign in.");
       setError(msg);
     } finally {
@@ -350,7 +349,6 @@ function AuthFormContainer() {
       await signUp.prepareEmailAddressVerification({ strategy: "email_code" });
       setPendingVerification(true);
     } catch (err) {
-      console.error(err);
       const msg = getClerkErrorMessage(err, "Failed to create account.");
       setError(msg);
     } finally {
@@ -375,7 +373,6 @@ function AuthFormContainer() {
         setError("Verification is incomplete. Please verify the code entered.");
       }
     } catch (err) {
-      console.error(err);
       const msg = getClerkErrorMessage(err, "Failed to verify code.");
       setError(msg);
     } finally {
@@ -389,7 +386,6 @@ function AuthFormContainer() {
     try {
       await signUp.prepareEmailAddressVerification({ strategy: "email_code" });
     } catch (err) {
-      console.error(err);
       const msg = getClerkErrorMessage(err, "Failed to resend code.");
       setError(msg);
     }
@@ -420,7 +416,6 @@ function AuthFormContainer() {
         setError("Password reset is not supported for this account.");
       }
     } catch (err) {
-      console.error(err);
       const msg = getClerkErrorMessage(err, "Failed to request code.");
       setError(msg);
     } finally {
@@ -447,7 +442,6 @@ function AuthFormContainer() {
         setError("Password reset is incomplete.");
       }
     } catch (err) {
-      console.error(err);
       const msg = getClerkErrorMessage(err, "Failed to reset password.");
       setError(msg);
     } finally {
@@ -474,7 +468,6 @@ function AuthFormContainer() {
         });
       }
     } catch (err) {
-      console.error(err);
       const msg = getClerkErrorMessage(err, "OAuth redirect failed.");
       setError(msg);
       setLoading(false);

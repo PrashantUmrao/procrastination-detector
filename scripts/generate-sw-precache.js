@@ -73,7 +73,8 @@ function generatePrecache() {
     process.exit(1);
   }
 
-  let swContent = fs.readFileSync(SW_TEMPLATE_PATH, "utf8");
+  const buildId = fs.readFileSync(path.join(WORKSPACE_DIR, ".next", "BUILD_ID"), "utf8").trim();
+  let swContent = fs.readFileSync(SW_TEMPLATE_PATH, "utf8").replace("__BUILD_ID__", buildId);
 
   // Format assets array content
   const assetsString = allAssets.map(asset => `  "${asset}",`).join("\n");

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Lock, ArrowLeft } from "lucide-react";
 import { useUser, UserButton, SignInButton } from "@/components/providers/AuthProvider";
@@ -15,6 +15,11 @@ import WeeklyAIReport from "@/components/dashboard/WeeklyAIReport";
 import type { DashboardData } from "@/lib/dashboard-service";
 
 export default function DashboardClient() {
+  const { user } = useUser();
+  return <AccountDashboard key={user?.id ?? "signed-out"} />;
+}
+
+function AccountDashboard() {
   const router = useRouter();
   const { isSignedIn, user, isLoaded } = useUser();
   const [currentTime, setCurrentTime] = useState("");
@@ -24,35 +29,45 @@ export default function DashboardClient() {
 
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
 
-  const fetchDashboardData = async () => {
+  const [dashboardFailed, setDashboardFailed] = useState(false);
+  const pendingRequest = useRef<AbortController | null>(null);
+  const fetchDashboardData = useCallback(async () => {
+    pendingRequest.current?.abort();
+    const controller = new AbortController();
+    pendingRequest.current = controller;
     try {
-      const res = await fetch("/api/dashboard");
-      if (res.ok) {
-        const data = await res.json();
-        setDashboardData(data);
-      }
-    } catch (err) {
-      console.error("Error fetching dashboard data:", err);
+      const res = await fetch("/api/dashboard", { cache: "no-store", signal: controller.signal });
+      if (!res.ok) throw new Error(`Dashboard request failed (${res.status})`);
+      const data = await res.json();
+      if (controller.signal.aborted) return;
+      setDashboardData(data);
+      setDashboardFailed(false);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setDashboardFailed(true);
+      throw error;
     }
-  };
+  }, []);
 
   useEffect(() => {
     let timer: NodeJS.Timeout;
+    const refresh = () => { void fetchDashboardData().catch(err => console.error("Dashboard refresh failed", err)); };
     if (isSignedIn) {
       timer = setTimeout(() => {
-        fetchDashboardData();
+        refresh();
       }, 0);
-      window.addEventListener("focusSessionSaved", fetchDashboardData);
-      window.addEventListener("habitUpdated", fetchDashboardData);
-      window.addEventListener("taskUpdated", fetchDashboardData);
+      window.addEventListener("focusSessionSaved", refresh);
+      window.addEventListener("habitUpdated", refresh);
+      window.addEventListener("taskUpdated", refresh);
     }
     return () => {
+      pendingRequest.current?.abort();
       if (timer) clearTimeout(timer);
-      window.removeEventListener("focusSessionSaved", fetchDashboardData);
-      window.removeEventListener("habitUpdated", fetchDashboardData);
-      window.removeEventListener("taskUpdated", fetchDashboardData);
+      window.removeEventListener("focusSessionSaved", refresh);
+      window.removeEventListener("habitUpdated", refresh);
+      window.removeEventListener("taskUpdated", refresh);
     };
-  }, [isSignedIn]);
+  }, [isSignedIn, fetchDashboardData]);
 
   // Update clock in real-time
   useEffect(() => {
@@ -86,14 +101,14 @@ export default function DashboardClient() {
 
   // Welcome transition overlay session trigger
   useEffect(() => {
-    if (isSignedIn && user && !sessionStorage.getItem("pd_welcome_shown")) {
+    if (isSignedIn && user && !sessionStorage.getItem(`pd_${user.id}_welcome_shown`)) {
       const createdTime = user.createdAt ? new Date(user.createdAt).getTime() : Date.now();
       const isNew = Date.now() - createdTime < 45000;
       const timer = setTimeout(() => {
         setIsNewUser(isNew);
         setShowWelcome(true);
       }, 0);
-      sessionStorage.setItem("pd_welcome_shown", "true");
+      sessionStorage.setItem(`pd_${user.id}_welcome_shown`, "true");
       return () => clearTimeout(timer);
     }
   }, [isSignedIn, user]);
@@ -117,7 +132,7 @@ export default function DashboardClient() {
   }
 
   // Cinematic Access Denied Gate
-  if (!isSignedIn) {
+  if (!isSignedIn || !user) {
     return (
       <div className="min-h-screen bg-black flex flex-col items-center justify-center text-center px-6 relative overflow-hidden">
         {/* Background grid details */}
@@ -227,19 +242,19 @@ export default function DashboardClient() {
           <div className="flex flex-wrap gap-8">
             <div className="flex flex-col">
               <span className="font-mono text-[9px] tracking-widest text-white/30 uppercase">Today&apos;s Focus Time</span>
-              <span className="font-mono text-lg text-white font-bold tracking-wider">{todaysFocusTime}m</span>
+              <span className="font-mono text-lg text-white font-bold tracking-wider">{dashboardData ? todaysFocusTime + "m" : "\u2014"}</span>
             </div>
             <div className="flex flex-col">
               <span className="font-mono text-[9px] tracking-widest text-white/30 uppercase">Completed Sessions</span>
-              <span className="font-mono text-lg text-white font-bold tracking-wider">{completedSessions}</span>
+              <span className="font-mono text-lg text-white font-bold tracking-wider">{dashboardData ? completedSessions : "\u2014"}</span>
             </div>
             <div className="flex flex-col">
               <span className="font-mono text-[9px] tracking-widest text-white/30 uppercase">Focus Streak</span>
-              <span className="font-mono text-lg text-white font-bold tracking-wider">{focusStreak}d</span>
+              <span className="font-mono text-lg text-white font-bold tracking-wider">{dashboardData ? focusStreak + "d" : "\u2014"}</span>
             </div>
             <div className="flex flex-col">
               <span className="font-mono text-[9px] tracking-widest text-white/30 uppercase">Distractions</span>
-              <span className="font-mono text-lg text-glow text-red-500 font-bold tracking-wider">{distractions}</span>
+              <span className="font-mono text-lg text-glow text-red-500 font-bold tracking-wider">{dashboardData ? distractions : "\u2014"}</span>
             </div>
           </div>
         </section>
@@ -255,6 +270,7 @@ export default function DashboardClient() {
           {/* Column 2: Focus Timer */}
           <div className="h-full">
             <FocusTimer
+              accountId={user.id}
               todayFocusMinutes={todaysFocusTime}
               completedSessions={completedSessions}
               streak={focusStreak}
@@ -263,7 +279,7 @@ export default function DashboardClient() {
 
           {/* Column 3: Weekly AI Report */}
           <div className="h-full">
-            <WeeklyAIReport insights={dashboardData?.aiInsights} onRefresh={fetchDashboardData} />
+            <WeeklyAIReport insights={dashboardFailed ? null : dashboardData?.aiInsights} onRefresh={fetchDashboardData} />
           </div>
 
           {/* Column 4: Habit Tracker */}

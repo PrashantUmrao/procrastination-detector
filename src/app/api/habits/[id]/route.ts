@@ -1,7 +1,9 @@
+import { habitChanges } from "@/lib/routine-input";
+import { apiFailure } from "@/lib/api-failure";
 import { NextResponse } from "next/server";
 import { dbConnect } from "@/lib/mongodb";
 import Habit from "@/models/Habit";
-import { getAuthUser, isDynamicError } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
 import { revalidateTag } from "next/cache";
 
 // PATCH: Update properties of a single habit (e.g. toggle completion or edit fields)
@@ -16,45 +18,30 @@ export async function PATCH(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
-    const { title, time, category, completedToday } = body;
-
-    await dbConnect();
-
-    // Find the habit to verify ownership
-    const habit = await Habit.findOne({ _id: id, userId: user.clerkId });
-    if (!habit) {
-      return NextResponse.json({ error: "Habit not found" }, { status: 404 });
+    const changes = habitChanges.parse(await req.json());
+    // Pipeline expressions see the current document under MongoDB's write lock.
+    const fields: Record<string, unknown> = Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, { $literal: value }]));
+    const stages: Record<string, unknown>[] = [{ $set: fields }];
+    if (changes.completedToday !== undefined) {
+      const streak = { $ifNull: ["$streak", 0] };
+      fields.streak = {
+        $cond: [
+          { $eq: [{ $ifNull: ["$completedToday", false] }, changes.completedToday] },
+          streak,
+          { $max: [0, { $add: [streak, changes.completedToday ? 1 : -1] }] },
+        ],
+      };
+      stages.push({ $set: { maxStreak: { $max: [{ $ifNull: ["$maxStreak", 0] }, "$streak"] } } });
     }
-
-    const updateFields: Record<string, string | number | boolean> = {};
-
-    if (title !== undefined) updateFields.title = title;
-    if (time !== undefined) updateFields.time = time;
-    if (category !== undefined) updateFields.category = category;
-
-    if (completedToday !== undefined) {
-      updateFields.completedToday = completedToday;
-      // Increment or decrement streak based on completion state
-      const newStreak = completedToday ? habit.streak + 1 : Math.max(0, habit.streak - 1);
-      updateFields.streak = newStreak;
-      updateFields.maxStreak = Math.max(habit.maxStreak, newStreak);
-    }
-
     const updatedHabit = await Habit.findOneAndUpdate(
-      { _id: id, userId: user.clerkId },
-      { $set: updateFields },
-      { new: true }
+      { _id: id, userId: user.clerkId }, stages, { returnDocument: "after", updatePipeline: true }
     );
+    if (!updatedHabit) return NextResponse.json({ error: "Habit not found" }, { status: 404 });
 
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
     return NextResponse.json(updatedHabit);
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to update habit:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to update habit", error);
   }
 }
 
@@ -80,10 +67,6 @@ export async function DELETE(
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
     return NextResponse.json({ success: true });
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to delete habit:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to delete habit", error);
   }
 }

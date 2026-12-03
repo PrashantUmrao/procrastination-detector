@@ -120,12 +120,12 @@ export default function TaskTimeline() {
         }),
       });
 
-      if (res.ok) {
-        setNewTaskTitle("");
-        await fetchTasksList();
-        window.dispatchEvent(new Event("taskUpdated"));
-      }
+      if (!res.ok) throw new Error("Task create failed");
+      setNewTaskTitle("");
+      await fetchTasksList();
+      window.dispatchEvent(new Event("taskUpdated"));
     } catch (err) {
+      setLoadError("Could not confirm the new task. Retry to check the timeline.");
       console.error("Failed to create task:", err);
     } finally {
       setIsLoading(false);
@@ -162,12 +162,12 @@ export default function TaskTimeline() {
         }),
       });
 
-      if (res.ok) {
-        setEditingTaskId(null);
-        await fetchTasksList();
-        window.dispatchEvent(new Event("taskUpdated"));
-      }
+      if (!res.ok) throw new Error("Task edit failed");
+      setEditingTaskId(null);
+      await fetchTasksList();
+      window.dispatchEvent(new Event("taskUpdated"));
     } catch (err) {
+      setLoadError("Could not confirm the edit. Retry to reload the timeline.");
       console.error("Failed to edit task:", err);
     } finally {
       setIsLoading(false);

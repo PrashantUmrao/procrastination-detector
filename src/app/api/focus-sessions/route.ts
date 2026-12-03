@@ -1,7 +1,10 @@
+import { saveSessionRecord, sessionRecordId } from "@/lib/session-record-id";
+import { focusInput } from "@/lib/session-input";
+import { apiFailure } from "@/lib/api-failure";
 import { NextResponse } from "next/server";
 import { dbConnect } from "@/lib/mongodb";
 import FocusSession from "@/models/FocusSession";
-import { getAuthUser, isDynamicError } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
 import { revalidateTag } from "next/cache";
 
 export async function POST(req: Request) {
@@ -11,7 +14,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
+    const body = focusInput.parse(await req.json());
     const {
       mission,
       type,
@@ -29,14 +32,9 @@ export async function POST(req: Request) {
       deviceType
     } = body;
 
-    // Validate fields
-    if (!mission || !type || typeof duration !== "number" || !startedAt || !endedAt || typeof completed !== "boolean") {
-      return NextResponse.json({ error: "Missing or invalid required fields" }, { status: 400 });
-    }
-
     await dbConnect();
 
-    const session = await FocusSession.create({
+    const fields = {
       userId: user.clerkId,
       mission,
       type,
@@ -52,17 +50,18 @@ export async function POST(req: Request) {
       environment: environment || "None",
       volume: typeof volume === "number" ? volume : 0.5,
       deviceType: deviceType || "Desktop",
-    });
+    };
+    const session = await saveSessionRecord(upsert => FocusSession.findOneAndUpdate(
+      { _id: sessionRecordId("FocusSession", fields), userId: user.clerkId },
+      { $setOnInsert: { ...fields, createdAt: new Date(), updatedAt: new Date() } },
+      { upsert, returnDocument: "after", timestamps: false, runValidators: true }
+    ));
 
     // Invalidate cached analytics
     revalidateTag(`analytics-${user.clerkId}`, { expire: 0 });
 
     return NextResponse.json({ success: true, session });
   } catch (error) {
-    if (isDynamicError(error)) {
-      throw error;
-    }
-    console.error("Failed to save focus session:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return apiFailure("Failed to save focus session", error);
   }
 }

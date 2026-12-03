@@ -3,11 +3,11 @@
 import React, { useState, useEffect } from "react";
 
 interface ProductivityScoreProps {
-  score?: number;
+  score?: number | null;
 }
 
 export default function ProductivityScore({ score: propScore }: ProductivityScoreProps = {}) {
-  const score = propScore !== undefined ? propScore : 0;
+  const score = propScore ?? 0;
 
   const [animatedScore, setAnimatedScore] = useState(0);
   const [isMounted, setIsMounted] = useState(false);
@@ -152,7 +152,7 @@ export default function ProductivityScore({ score: propScore }: ProductivityScor
         {/* Centered Score */}
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span className="font-mono text-4xl font-extrabold tracking-tight text-white select-none text-glow">
-            {animatedScore}%
+            {propScore == null ? "\u2014" : animatedScore + "%"}
           </span>
         </div>
       </div>
@@ -160,7 +160,7 @@ export default function ProductivityScore({ score: propScore }: ProductivityScor
       {/* Dynamic Risk Level (Fade In) */}
       <div className={`mt-4 transition-all duration-1000 transform ${isMounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"}`}>
         <span className={`font-orbitron uppercase text-[10px] tracking-[0.25em] font-bold ${risk.colorClass} text-glow`}>
-          {risk.level}
+          {propScore == null ? "Awaiting data" : risk.level}
         </span>
       </div>
 
@@ -170,7 +170,7 @@ export default function ProductivityScore({ score: propScore }: ProductivityScor
       {/* Motivational Message (Fade In) */}
       <div className={`h-8 flex items-center justify-center transition-all duration-1000 delay-300 transform ${isMounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"}`}>
         <p className="font-inter text-[11px] leading-relaxed tracking-wide text-neutral-400 max-w-[220px]">
-          {Array.isArray(risk.message) ? (
+          {propScore == null ? "" : Array.isArray(risk.message) ? (
             <>
               {risk.message[0]}
               <br />

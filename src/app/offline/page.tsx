@@ -6,6 +6,8 @@ export default function OfflinePage() {
   const handleRetry = () => {
     if (typeof window !== "undefined") {
       if (navigator.onLine) {
+        // The offline document may be served at any URL. Retry a full network navigation.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = "/";
       } else {
         // Simple reload to trigger service worker fetch check

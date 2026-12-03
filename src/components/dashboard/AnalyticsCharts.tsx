@@ -16,7 +16,7 @@ interface CustomTooltipProps {
 }
 
 const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
-  if (active && payload && payload.length) {
+  if (active && payload && payload.length === 2) {
     return (
       <div className="bg-black border border-white/10 p-3 rounded shadow-[0_0_15px_rgba(0,0,0,0.5)]">
         <p className="font-orbitron text-[9px] text-white/50 uppercase tracking-widest mb-1.5">
@@ -72,8 +72,8 @@ interface AnalyticsChartsProps {
   productivityTrends?: Array<{
     date: string;
     focusMinutes: number;
-    averageFocusScore: number;
-    antiProcrastinationScore: number;
+    averageFocusScore: number | null;
+    antiProcrastinationScore: number | null;
   }>;
 }
 
@@ -110,14 +110,14 @@ export default function AnalyticsCharts({
   };
 
   const hasData = productivityTrends && productivityTrends.some(
-    (item) => item.focusMinutes > 0 || (item.averageFocusScore > 0 && item.averageFocusScore !== 80) || item.antiProcrastinationScore < 100
+    (item) => item.focusMinutes > 0 || item.averageFocusScore !== null || item.antiProcrastinationScore !== null
   );
 
   const chartData = hasData && productivityTrends
     ? productivityTrends.slice(-7).map((item) => ({
         day: getDayName(item.date),
         focus: item.averageFocusScore,
-        procrast: 100 - item.antiProcrastinationScore,
+        procrast: item.antiProcrastinationScore === null ? null : 100 - item.antiProcrastinationScore,
       }))
     : [];
 
